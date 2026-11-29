@@ -104,14 +104,57 @@ class WirelessLink(
     }
 
     fun disconnect() {
-        manager.removeGroup(channel, logged("disconnect"))
+        runCatching { manager.cancelConnect(channel, null) }
+        runCatching { manager.removeGroup(channel, logged("disconnect")) }
+    }
+
+    /**
+     * Cleanly cancels any pending P2P invite and removes the Wi-Fi Direct group
+     * BEFORE closing the P2P channel, preventing zombie groups on Samsung One UI.
+     */
+    fun disconnectAndClose() {
+        if (closed) return
+        closed = true
+        groupFormed = false
+        stopScanning()
+        stopNsd()
+        seen.clear()
+        runCatching { context.unregisterReceiver(receiver) }
+        runCatching { manager.cancelConnect(channel, null) }
+        var channelClosed = false
+        val finishClose = Runnable {
+            if (!channelClosed) {
+                channelClosed = true
+                runCatching { channel.close() }
+            }
+        }
+        main.postDelayed(finishClose, 1_500L)
+        runCatching {
+            manager.removeGroup(channel, object : WifiP2pManager.ActionListener {
+                override fun onSuccess() {
+                    logger.log("disconnectAndClose: removeGroup ok")
+                    main.removeCallbacks(finishClose)
+                    finishClose.run()
+                }
+                override fun onFailure(reason: Int) {
+                    logger.log("disconnectAndClose: removeGroup reason=$reason")
+                    main.removeCallbacks(finishClose)
+                    finishClose.run()
+                }
+            })
+        }.onFailure {
+            main.removeCallbacks(finishClose)
+            finishClose.run()
+        }
     }
 
     fun close() {
         if (closed) return
         closed = true
+        groupFormed = false
         stopScanning()
         stopNsd()
+        seen.clear()
         runCatching { context.unregisterReceiver(receiver) }
         runCatching { channel.close() }
     }

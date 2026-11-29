@@ -122,7 +122,7 @@ class CarSession(
         android.os.Handler(android.os.Looper.getMainLooper()).post { features.stop() }
         encoder?.release()
         encoder = null
-        dev.caraalink.video.PhoneMirrorController.stop()
+        dev.caraalink.video.PhoneMirrorController.stopSession()
         display.release()
         synchronized(frameLock) { dataStream = null; pullQueue.clear() }
     }

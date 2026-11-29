@@ -256,7 +256,7 @@ class UsbLinkForegroundService : Service() {
 
     override fun onDestroy() {
         closeWireless(disconnect = true)
-        dev.caraalink.video.PhoneMirrorController.stop()
+        dev.caraalink.video.PhoneMirrorController.clearAll()
         session?.stop()
         session = null
         ConnectionStateHolder.removeListener(stateListener)
@@ -484,13 +484,13 @@ class UsbLinkForegroundService : Service() {
     private fun closeWireless(disconnect: Boolean) {
         cancelWirelessTimeout()
         wirelessLink?.let {
-            if (disconnect) it.disconnect()
-            it.close()
+            if (disconnect) it.disconnectAndClose() else it.close()
         }
         wirelessLink = null
         wirelessTarget = null
         connectingTo = null
         carHost = null
+        wirelessStreamed = false
         reconnectUntil = 0L
     }
 
@@ -562,19 +562,33 @@ class UsbLinkForegroundService : Service() {
     private fun cleanUp() {
         transportReconnectRunnable?.let { handler.removeCallbacks(it) }
         transportReconnectRunnable = null
+        detachStopRunnable?.let { handler.removeCallbacks(it) }
+        detachStopRunnable = null
         closeWireless(disconnect = true)
         session?.stop()
         session = null
-        // Wireless sessions leave Android Auto running for a handover; the service ending is the last owner.
+        dev.caraalink.video.PhoneMirrorController.clearAll()
         dev.caraalink.aa.AaSessionProbe.active?.stop()
-        // Searching phases end with the service; NOT_FOUND, FAILED and WIFI_OFF stay for Home.
-        ConnectionStateHolder.update {
-            val active = it.wireless == WirelessPhase.SEARCHING || it.wireless == WirelessPhase.CONNECTING || it.wireless == WirelessPhase.RECONNECTING
-            it.copy(link = CarLink.NONE, wireless = if (active) WirelessPhase.IDLE else it.wireless)
-        }
         sniffer?.stop()
+        sniffer = null
         adbProbe?.stop()
         adbProbe = null
+        pendingAccessory = null
+        transportReconnectAttempts = 0
+        lastPhase = null
+        // Full clean-slate reset so the next connection always starts fresh.
+        ConnectionStateHolder.update {
+            val keepWirelessError = it.wireless == WirelessPhase.NOT_FOUND ||
+                it.wireless == WirelessPhase.FAILED ||
+                it.wireless == WirelessPhase.WIFI_OFF
+            ConnectionSnapshot(
+                phase = ConnectionPhase.DISCONNECTED,
+                link = CarLink.NONE,
+                wireless = if (keepWirelessError) it.wireless else WirelessPhase.IDLE,
+                target = if (keepWirelessError) it.target else null,
+                suggestion = if (keepWirelessError) it.suggestion else null,
+            )
+        }
         releaseWakeLock()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()

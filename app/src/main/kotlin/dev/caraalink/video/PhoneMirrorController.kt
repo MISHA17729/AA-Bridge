@@ -18,11 +18,9 @@ import android.view.Surface
  * Mirrors the phone's own screen directly into [CarVideoEncoder]'s input surface
  * via Android's MediaProjection API.
  *
- * Android 14+ enforces strictly single-use MediaProjection consent tokens:
- * [permissionData] is consumed once in [start] and immediately cleared so the
- * next session cleanly asks for a fresh consent dialog instead of crashing with
- * SecurityException. Within an already-active session, [updateSurface] reuses
- * the live [MediaProjection] if the car sends a new CONFIG_CAPTURE.
+ * Keeps [stopSession] (tears down active VirtualDisplay/MediaProjection without
+ * touching a freshly stored unused consent token) separate from [clearAll]
+ * (full reset on complete service teardown).
  */
 object PhoneMirrorController {
     private const val TAG = "PhoneMirrorController"
@@ -77,7 +75,7 @@ object PhoneMirrorController {
                 Log.i(TAG, "Reattached live MediaProjection to ${width}x${height}")
                 return true
             }
-            stopLocked()
+            stopSessionLocked()
             return false
         }
 
@@ -144,17 +142,26 @@ object PhoneMirrorController {
         null
     }
 
-    fun stop() = synchronized(lock) {
-        stopLocked()
+    /** Stops the active mirror display/projection without discarding a newly granted unused token. */
+    fun stopSession() = synchronized(lock) {
+        stopSessionLocked()
     }
 
-    private fun stopLocked() {
+    /** Full reset on complete disconnect: stops active mirror AND discards any pending token. */
+    fun clearAll() = synchronized(lock) {
+        stopSessionLocked()
+        clearTokenLocked()
+    }
+
+    /** Kept for compatibility with any existing caller. */
+    fun stop() = stopSession()
+
+    private fun stopSessionLocked() {
         isActive = false
         runCatching { virtualDisplay?.release() }
         virtualDisplay = null
         runCatching { projection?.stop() }
         projection = null
-        clearTokenLocked()
     }
 
     /**
